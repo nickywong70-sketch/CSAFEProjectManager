@@ -9,8 +9,11 @@ A Telegram bot for a small team to track ongoing projects and tasks.
 - **On completion** — each completed project is appended to a log file in a
   **GitHub repository** via a commit, giving you a permanent, browsable history.
 
-Storage is **SQLite**. The service is a **webhook-based FastAPI app** you deploy
-as a container (Render / Railway / Fly.io / your own VM).
+Storage is **SQLite** — a local file in development, or a **cloud libSQL
+database (Turso)** in production so data survives restarts without a persistent
+disk. The service is a **webhook-based FastAPI app** you deploy as a container
+(Render / Railway / Fly.io / your own VM). It **registers its own Telegram
+webhook on startup**, so deploying is self-contained.
 
 ---
 
@@ -37,21 +40,44 @@ to a canonical value.
 ## Architecture
 
 ```
+                    ┌─ on startup: self-registers webhook ─┐
+                    ▼                                       │
 Telegram  ──webhook POST──▶  FastAPI (/webhook)  ──▶  handlers
-                                                        ├─ SQLite (projects, history, flow state)
-                                                        └─ GitHub Contents API (completed log)
+                             (verifies secret header)       │
+                                                            ├─ storage layer (app/db.py)
+                                                            │    • prod: Turso / libSQL (cloud SQLite)
+                                                            │    • dev:  local SQLite file
+                                                            │    projects · status history · flow state
+                                                            └─ GitHub Contents API (completed-projects log)
 ```
 
-- `app/main.py` — FastAPI app + `/webhook` endpoint (verifies Telegram's secret header).
+- `app/main.py` — FastAPI app + `/webhook` endpoint (verifies Telegram's secret
+  header). On startup it initialises the DB and **self-registers the webhook +
+  command menu** (see below).
 - `app/handlers.py` — command routing + guided flows.
-- `app/db.py` — SQLite layer (stdlib `sqlite3`).
+- `app/db.py` — storage layer. The **same SQL** runs against two backends: cloud
+  **libSQL/Turso** when `TURSO_DATABASE_URL` is set, otherwise a local stdlib
+  `sqlite3` file. A small cursor adapter re-exposes libSQL's tuple rows as dicts
+  so the query code is backend-agnostic.
 - `app/github_log.py` — appends completed projects to the repo log via a commit.
 - `app/reports.py` — message formatting.
 - `app/telegram.py` — minimal async Telegram Bot API client.
-- `scripts/set_webhook.py` — register/inspect/remove the webhook.
+- `scripts/set_webhook.py` — manual register/inspect/remove of the webhook
+  (rarely needed now that the app self-registers; handy for debugging).
 
-Guided-flow state is stored in SQLite (not memory), so the bot is safe across
-restarts and stateless workers.
+**Storage backends.** Development uses a local SQLite file at `DATABASE_PATH`.
+Production sets `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`, and everything persists
+in a remote libSQL database instead — this is what lets the bot run on a
+**free-tier container with no persistent disk** and keep its data across deploys.
+Switching backends requires **no code or SQL changes**, only environment
+variables. Guided-flow state lives in the same store (not memory), so the bot is
+safe across restarts and stateless workers.
+
+**Webhook registration.** On startup `app/main.py` calls Telegram's `setWebhook`
+itself, pointing at `PUBLIC_URL` (or Render's auto-injected `RENDER_EXTERNAL_URL`)
++ `/webhook`. So a fresh deploy wires itself up with no manual step. Set
+`AUTO_SET_WEBHOOK=0` to disable (e.g. when driving the webhook yourself via a
+local tunnel).
 
 ---
 
