@@ -1,0 +1,35 @@
+# Render.com blueprint. Push this repo to GitHub, then in Render:
+#   New + -> Blueprint -> pick this repo. It provisions the service + disk.
+# Set the secret env vars (marked sync:false) in the dashboard afterwards.
+services:
+  - type: web
+    name: telegram-project-bot
+    runtime: docker
+    plan: starter          # has a persistent disk; "free" does not
+    healthCheckPath: /healthz
+    autoDeploy: true
+    disk:
+      name: bot-data
+      mountPath: /data     # matches DATABASE_PATH below
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_PATH
+        value: /data/projects.db
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: GITHUB_BRANCH
+        value: main
+      - key: GITHUB_LOG_PATH
+        value: completed-projects.md
+      - key: ALLOWED_USER_IDS
+        sync: false
+      - key: ALLOWED_GROUP_CHAT_IDS
+        sync: false
