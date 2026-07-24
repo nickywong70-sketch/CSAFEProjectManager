@@ -108,6 +108,7 @@ async def run() -> None:
     await handlers.handle_update(_msg("/skip"))
     await handlers.handle_update(_msg("/skip"))
     expect(len(db.list_projects()) == 2, "two projects stored")
+    pid2 = next(p["id"] for p in db.list_projects() if p["name"] == "API Migration")
 
     print("4. One-shot /update with multi-word status + note")
     await handlers.handle_update(_msg(f"/update {pid} in progress kicked off design"))
@@ -128,8 +129,10 @@ async def run() -> None:
     )
     expect("private chat" in last().lower(), "new blocked in group")
 
-    print("7. Complete a project -> logs to GitHub")
-    await handlers.handle_update(_msg(f"/complete {pid}"))
+    print("7. Complete a project (by position #1) -> logs to GitHub")
+    # Before any completion, positions equal ids, so #1 is the first project.
+    expect(db.resolve_position(1) == pid, "position 1 maps to the first project")
+    await handlers.handle_update(_msg("/complete 1"))
     expect(len(LOGGED) == 1, "completion logged to GitHub")
     expect(LOGGED[0]["project"]["id"] == pid, "correct project logged")
     expect(db.get_project(pid)["status"] == "Completed", "status Completed")
@@ -138,20 +141,25 @@ async def run() -> None:
     ongoing = db.list_projects(include_completed=False)
     expect(all(p["id"] != pid for p in ongoing), "completed removed from ongoing")
 
-    print("8. Cancel mid-flow")
+    print("8. Numbers shift up after a completion")
+    expect(db.resolve_position(1) == pid2, "position 1 now maps to the next project")
+    expect(db.position_of(pid2) == 1, "remaining project shifted up to #1")
+
+    print("9. Cancel mid-flow")
     await handlers.handle_update(_msg("/update"))
-    expect("ID" in last(), "update asks to pick id")
+    expect("number" in last().lower(), "update asks to pick a number")
     await handlers.handle_update(_msg("/cancel"))
     expect("cancelled" in last().lower(), "cancel works")
     expect(db.get_state(PRIVATE_CHAT, USER["id"]) is None, "state cleared")
 
-    print("9. /project detail")
-    await handlers.handle_update(_msg(f"/project {pid}"))
-    expect(f"#{pid}" in last(), "project detail shows id")
+    print("10. /project detail by position")
+    await handlers.handle_update(_msg("/project 1"))
+    expect("#1" in last(), "project detail shows position #1")
+    expect("API Migration" in last(), "position 1 resolves to the shifted-up project")
 
-    print("10. Unknown project id handled")
+    print("11. Unknown project number handled")
     await handlers.handle_update(_msg("/project 9999"))
-    expect("No project" in last(), "missing project handled")
+    expect("No project" in last(), "missing project number handled")
 
     print("\nAll smoke tests passed ✅")
 

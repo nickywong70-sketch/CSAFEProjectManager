@@ -286,6 +286,57 @@ def list_projects(include_completed: bool = False) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+# --------------------------------------------------------------------------
+# User-facing project numbers (positions)
+#
+# The number shown to users is a *position*: the 1-based rank of an ongoing
+# project ordered by id ascending. Numbers are contiguous (1, 2, 3…) and shift
+# up when an earlier project is completed. All three helpers below share the
+# same ordering, so a number shown in a view resolves to the same project when
+# typed into a command.
+# --------------------------------------------------------------------------
+
+def ongoing_ordered() -> list[dict[str, Any]]:
+    """Ongoing projects in position order (by id ascending). Each row's 1-based
+    index is its user-facing number."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM projects WHERE status != 'Completed' ORDER BY id"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def resolve_position(position: Optional[int]) -> Optional[int]:
+    """Map a 1-based user-facing number to a real project id (ongoing only).
+    Returns None if the number is out of range."""
+    if not position or position < 1:
+        return None
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id FROM projects WHERE status != 'Completed' "
+            "ORDER BY id LIMIT 1 OFFSET ?",
+            (position - 1,),
+        ).fetchone()
+    return int(row["id"]) if row else None
+
+
+def position_of(project_id: int) -> Optional[int]:
+    """User-facing number of an ongoing project, or None if it isn't ongoing."""
+    with _connect() as conn:
+        ongoing = conn.execute(
+            "SELECT 1 FROM projects WHERE id = ? AND status != 'Completed'",
+            (project_id,),
+        ).fetchone()
+        if not ongoing:
+            return None
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM projects "
+            "WHERE status != 'Completed' AND id <= ?",
+            (project_id,),
+        ).fetchone()
+    return int(row["n"])
+
+
 def update_status(
     *,
     project_id: int,

@@ -19,6 +19,20 @@ from .telegram import reply_keyboard, remove_keyboard, send_message
 
 CANCEL_HINT = "Send /cancel to stop."
 
+# Shown when a user types a project number that isn't in the current list.
+def _bad_number(pos: int) -> str:
+    return f"No project #{pos}. Use /list to see the current numbers."
+
+
+def _annotate_positions(
+    projects: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Attach each project's 1-based UI number (its position). Expects the list
+    already in position order (db.ongoing_ordered)."""
+    for i, p in enumerate(projects, start=1):
+        p["no"] = i
+    return projects
+
 # Commands that break out of an in-progress flow when issued mid-flow.
 # (/cancel and /skip are intentionally excluded — the flow handles those.)
 _HARD_COMMANDS = {
@@ -155,32 +169,34 @@ async def _cmd_report(ctx: dict[str, Any], is_private: bool) -> None:
                 cid, "This group isn't authorised for project reports."
             )
             return
-    projects = db.list_projects(include_completed=False)
+    projects = _annotate_positions(db.ongoing_ordered())
     await send_message(cid, build_report(projects))
 
 
 async def _cmd_list(ctx: dict[str, Any]) -> None:
     cid = ctx["chat_id"]
-    projects = db.list_projects(include_completed=False)
+    projects = _annotate_positions(db.ongoing_ordered())
     if not projects:
         await send_message(cid, "No ongoing projects yet.")
         return
     lines = ["<b>Ongoing projects</b>\n"]
     lines += [project_line(p) for p in projects]
-    lines.append("\nUse <code>/project &lt;id&gt;</code> for detail.")
+    lines.append("\nUse <code>/project &lt;number&gt;</code> for detail.")
     await send_message(cid, "\n".join(lines))
 
 
 async def _cmd_project(ctx: dict[str, Any], args: str) -> None:
     cid = ctx["chat_id"]
-    pid = _parse_int(args)
+    pos = _parse_int(args)
+    if pos is None:
+        await send_message(cid, "Usage: <code>/project &lt;number&gt;</code>")
+        return
+    pid = db.resolve_position(pos)
     if pid is None:
-        await send_message(cid, "Usage: <code>/project &lt;id&gt;</code>")
+        await send_message(cid, _bad_number(pos))
         return
     project = db.get_project(pid)
-    if not project:
-        await send_message(cid, f"No project with ID #{pid}.")
-        return
+    project["no"] = pos
     await send_message(cid, project_detail(project))
 
 
@@ -190,11 +206,15 @@ async def _cmd_project(ctx: dict[str, Any], args: str) -> None:
 
 async def _cmd_complete(ctx: dict[str, Any], args: str) -> None:
     cid = ctx["chat_id"]
-    pid = _parse_int(args)
-    if pid is None:
+    pos = _parse_int(args)
+    if pos is None:
         await send_message(
-            cid, "Usage: <code>/complete &lt;id&gt;</code>"
+            cid, "Usage: <code>/complete &lt;number&gt;</code>"
         )
+        return
+    pid = db.resolve_position(pos)
+    if pid is None:
+        await send_message(cid, _bad_number(pos))
         return
     await _apply_status(ctx, pid, "Completed", note="")
 
@@ -207,14 +227,14 @@ async def _cmd_edit(ctx: dict[str, Any], args: str) -> None:
     cid = ctx["chat_id"]
     parts = args.split(maxsplit=2)
     valid_fields = {"name", "description", "owner", "priority", "due", "due_date"}
-    if len(parts) < 3 or not parts[0].isdigit():
+    if len(parts) < 3 or not parts[0].lstrip("#").isdigit():
         await send_message(
             cid,
-            "Usage: <code>/edit &lt;id&gt; &lt;field&gt; &lt;value&gt;</code>\n"
+            "Usage: <code>/edit &lt;number&gt; &lt;field&gt; &lt;value&gt;</code>\n"
             "Fields: name, description, owner, priority, due",
         )
         return
-    pid = int(parts[0])
+    pos = int(parts[0].lstrip("#"))
     field = parts[1].lower()
     value = parts[2].strip()
     if field == "due":
@@ -222,11 +242,12 @@ async def _cmd_edit(ctx: dict[str, Any], args: str) -> None:
     if field not in {"name", "description", "owner", "priority", "due_date"}:
         await send_message(cid, "Editable fields: name, description, owner, priority, due")
         return
-    if not db.get_project(pid):
-        await send_message(cid, f"No project with ID #{pid}.")
+    pid = db.resolve_position(pos)
+    if pid is None:
+        await send_message(cid, _bad_number(pos))
         return
     db.edit_field(pid, field, value)
-    await send_message(cid, f"✏️ Updated #{pid} {field}.")
+    await send_message(cid, f"✏️ Updated #{pos} {field}.")
 
 
 # --------------------------------------------------------------------------
@@ -306,11 +327,13 @@ async def _continue_new(
         )
         db.clear_state(cid, ctx["user_id"])
         project = db.get_project(pid)
+        pos = db.position_of(pid)
+        project["no"] = pos
         await send_message(
             cid,
             "✅ <b>Project created!</b>\n\n" + project_detail(project) +
             "\n\nUpdate it anytime with "
-            f"<code>/update {pid}</code>.",
+            f"<code>/update {pos}</code>.",
             reply_markup=remove_keyboard(),
         )
         return
@@ -325,8 +348,12 @@ async def _start_update_flow(ctx: dict[str, Any], args: str) -> None:
     parts = args.split(maxsplit=2) if args else []
 
     # One-shot form: /update 3 in progress optional note
-    if parts and parts[0].isdigit():
-        pid = int(parts[0])
+    if parts and parts[0].lstrip("#").isdigit():
+        pos = int(parts[0].lstrip("#"))
+        pid = db.resolve_position(pos)
+        if pid is None:
+            await send_message(cid, _bad_number(pos))
+            return
         if len(parts) >= 2:
             # Greedily parse a (possibly multi-word) status + trailing note.
             remainder = args[len(parts[0]):].strip()
@@ -334,10 +361,7 @@ async def _start_update_flow(ctx: dict[str, Any], args: str) -> None:
             if status:
                 await _apply_status(ctx, pid, status, note=note)
                 return
-        # Only an id given -> jump straight to status selection for that id.
-        if not db.get_project(pid):
-            await send_message(cid, f"No project with ID #{pid}.")
-            return
+        # Only a number given -> jump straight to status selection.
         db.set_state(
             cid, ctx["user_id"], "update", "status", {"project_id": pid}
         )
@@ -345,11 +369,11 @@ async def _start_update_flow(ctx: dict[str, Any], args: str) -> None:
         return
 
     # Guided: show ongoing projects and ask which one.
-    projects = db.list_projects(include_completed=False)
+    projects = _annotate_positions(db.ongoing_ordered())
     if not projects:
         await send_message(cid, "No ongoing projects to update. Create one with /new.")
         return
-    lines = ["🔧 <b>Update a project</b>\n\nReply with the project <b>ID</b>:\n"]
+    lines = ["🔧 <b>Update a project</b>\n\nReply with the project <b>number</b>:\n"]
     lines += [project_line(p) for p in projects]
     lines.append(f"\n<i>{CANCEL_HINT}</i>")
     db.set_state(cid, ctx["user_id"], "update", "pick", {})
@@ -364,9 +388,9 @@ async def _continue_update(
     data = state["data"]
 
     if step == "pick":
-        pid = _parse_int(text)
-        if pid is None or not db.get_project(pid):
-            await send_message(cid, "Please reply with a valid project ID number.")
+        pid = db.resolve_position(_parse_int(text))
+        if pid is None:
+            await send_message(cid, "Please reply with a valid project number from the list.")
             return
         data["project_id"] = pid
         db.set_state(cid, ctx["user_id"], "update", "status", data)
@@ -403,9 +427,11 @@ async def _continue_update(
 async def _ask_status(ctx: dict[str, Any], pid: int) -> None:
     project = db.get_project(pid)
     name = html.escape(project["name"]) if project else str(pid)
+    pos = db.position_of(pid)
+    label = f"#{pos} " if pos else ""
     await send_message(
         ctx["chat_id"],
-        f"New status for <b>#{pid} {name}</b>?",
+        f"New status for <b>{label}{name}</b>?",
         reply_markup=reply_keyboard(
             [["In Progress", "Blocked"], ["On Hold", "Not Started"], ["Completed"]]
         ),
@@ -428,13 +454,16 @@ async def _apply_status(
         changed_by_name=ctx["user_name"],
     )
     if updated is None:
-        await send_message(cid, f"No project with ID #{pid}.")
+        await send_message(cid, "That project no longer exists.")
         return
 
+    # A just-completed project has no position; otherwise show its current one.
+    pos = db.position_of(pid)
+    label = f"#{pos} " if pos else ""
     note_suffix = f"\nNote: {html.escape(note)}" if note else ""
     await send_message(
         cid,
-        f"✅ <b>#{pid} {html.escape(updated['name'])}</b> → "
+        f"✅ <b>{label}{html.escape(updated['name'])}</b> → "
         f"<b>{html.escape(status)}</b>{note_suffix}",
         reply_markup=remove_keyboard(),
     )
@@ -558,12 +587,14 @@ def _help_text(is_private: bool) -> str:
             "• /new — create a project (guided)\n"
             "• /update — update a project's status (guided)\n"
             "   ↳ quick form: <code>/update 3 in progress fixed the API</code>\n"
-            "• /complete &lt;id&gt; — mark done (logs to GitHub)\n"
-            "• /edit &lt;id&gt; &lt;field&gt; &lt;value&gt; — fix a detail\n\n"
+            "• /complete &lt;number&gt; — mark done (logs to GitHub)\n"
+            "• /edit &lt;number&gt; &lt;field&gt; &lt;value&gt; — fix a detail\n\n"
             "<b>View (works everywhere):</b>\n"
             "• /report — status report of ongoing projects\n"
             "• /list — quick list of ongoing projects\n"
-            "• /project &lt;id&gt; — full detail on one project\n\n"
+            "• /project &lt;number&gt; — full detail on one project\n\n"
+            "<i>Numbers are positions in /list and shift as projects "
+            "complete.</i>\n\n"
             "• /cancel — stop the current action\n\n"
             "<i>In your team group, use /report to see everything at a glance.</i>"
         )
@@ -572,6 +603,6 @@ def _help_text(is_private: bool) -> str:
         "In this group you can view status:\n"
         "• /report — full status of all ongoing projects\n"
         "• /list — quick list\n"
-        "• /project &lt;id&gt; — one project's detail\n\n"
+        "• /project &lt;number&gt; — one project's detail\n\n"
         "To <b>create or update</b> projects, open a private chat with me."
     )

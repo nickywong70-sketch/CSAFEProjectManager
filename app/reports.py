@@ -26,6 +26,11 @@ def esc(value: Any) -> str:
     return html.escape(str(value if value is not None else ""))
 
 
+def _num(p: dict[str, Any]) -> Any:
+    """The user-facing number: a position (`no`) when annotated, else the id."""
+    return p.get("no", p["id"])
+
+
 def _priority_tag(priority: str) -> str:
     key = (priority or "").strip().lower()
     if key in PRIORITY_EMOJI:
@@ -36,7 +41,7 @@ def _priority_tag(priority: str) -> str:
 def project_line(p: dict[str, Any]) -> str:
     """One compact line for list/report views."""
     emoji = STATUS_EMOJI.get(p["status"], "•")
-    parts = [f"{emoji} <b>#{p['id']}</b> {esc(p['name'])}"]
+    parts = [f"{emoji} <b>#{_num(p)}</b> {esc(p['name'])}"]
     meta: list[str] = []
     if p.get("owner"):
         meta.append(f"👤 {esc(p['owner'])}")
@@ -54,7 +59,7 @@ def project_line(p: dict[str, Any]) -> str:
 def project_detail(p: dict[str, Any]) -> str:
     emoji = STATUS_EMOJI.get(p["status"], "•")
     lines = [
-        f"{emoji} <b>#{p['id']} · {esc(p['name'])}</b>",
+        f"{emoji} <b>#{_num(p)} · {esc(p['name'])}</b>",
         f"Status: <b>{esc(p['status'])}</b>",
     ]
     note = (p.get("latest_note") or "").strip()
@@ -107,7 +112,7 @@ def build_report(
             f"\n{STATUS_EMOJI[status]} <b>{esc(status)}</b> ({len(group)})"
         )
         for p in group:
-            line = f"  <b>#{p['id']}</b> {esc(p['name'])}"
+            line = f"  <b>#{_num(p)}</b> {esc(p['name'])}"
             extra: list[str] = []
             if p.get("owner"):
                 extra.append(f"👤 {esc(p['owner'])}")

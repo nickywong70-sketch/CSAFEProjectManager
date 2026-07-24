@@ -23,13 +23,19 @@ webhook on startup**, so deploying is self-contained.
 |---|---|---|
 | `/new` | DM | Guided flow to create a project (name → description → owner → priority → due) |
 | `/update` | DM | Guided status update. Quick form: `/update 3 in progress fixed the API` |
-| `/complete <id>` | DM | Mark a project done → commits it to the GitHub log |
-| `/edit <id> <field> <value>` | DM | Fix a detail (`name`, `description`, `owner`, `priority`, `due`) |
+| `/complete <number>` | DM | Mark a project done → commits it to the GitHub log |
+| `/edit <number> <field> <value>` | DM | Fix a detail (`name`, `description`, `owner`, `priority`, `due`) |
 | `/report` | anywhere | Grouped status report of all ongoing projects |
 | `/list` | anywhere | Compact list of ongoing projects |
-| `/project <id>` | anywhere | Full detail of one project |
+| `/project <number>` | anywhere | Full detail of one project |
 | `/cancel` | DM | Abort the current guided flow |
 | `/help` | anywhere | Usage help |
+
+**Project numbers are positions**, not fixed IDs: `/list` and `/report` number
+the ongoing projects `1, 2, 3…`, and when an earlier project is completed the
+rest shift up (what was `#2` becomes `#1`). Commands take the current number, so
+check `/list` before acting. The `/project <number>` detail view also shows the
+latest update note.
 
 Statuses: **Not Started · In Progress · Blocked · On Hold · Completed**.
 Status input is fuzzy — `wip`, `doing`, `done`, `blocked`, `paused`, etc. all map
