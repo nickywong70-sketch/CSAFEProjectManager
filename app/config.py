@@ -59,7 +59,18 @@ class Config:
     )
 
     # --- Deployment ---
-    PUBLIC_URL: str = os.environ.get("PUBLIC_URL", "")  # e.g. https://bot.example.com
+    # Public HTTPS base URL of this service, e.g. https://bot.example.com.
+    # On Render this is injected automatically as RENDER_EXTERNAL_URL, so an
+    # explicit PUBLIC_URL is optional there. PUBLIC_URL wins if both are set.
+    PUBLIC_URL: str = (
+        os.environ.get("PUBLIC_URL")
+        or os.environ.get("RENDER_EXTERNAL_URL", "")
+    )
+    # Register the Telegram webhook automatically on startup. Set to "0"/"false"
+    # to disable (e.g. when running behind a tunnel you manage yourself).
+    AUTO_SET_WEBHOOK: bool = os.environ.get(
+        "AUTO_SET_WEBHOOK", "1"
+    ).strip().lower() not in ("0", "false", "no", "")
 
     @property
     def github_enabled(self) -> bool:
