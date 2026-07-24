@@ -252,7 +252,8 @@ def create_project(
 def get_project(project_id: int) -> Optional[dict[str, Any]]:
     with _connect() as conn:
         row = conn.execute(
-            "SELECT * FROM projects WHERE id = ?", (project_id,)
+            f"SELECT p.*, {_LATEST_NOTE_SUBQUERY} FROM projects p WHERE p.id = ?",
+            (project_id,),
         ).fetchone()
     return dict(row) if row else None
 
@@ -272,13 +273,15 @@ _LATEST_NOTE_SUBQUERY = """
 
 
 def list_projects(include_completed: bool = False) -> list[dict[str, Any]]:
-    base = f"SELECT p.*, {_LATEST_NOTE_SUBQUERY} FROM projects p"
     with _connect() as conn:
         if include_completed:
-            rows = conn.execute(base + " ORDER BY p.status, p.id").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM projects ORDER BY status, id"
+            ).fetchall()
         else:
             rows = conn.execute(
-                base + " WHERE p.status != 'Completed' ORDER BY p.status, p.id"
+                "SELECT * FROM projects WHERE status != 'Completed' "
+                "ORDER BY status, id"
             ).fetchall()
     return [dict(r) for r in rows]
 

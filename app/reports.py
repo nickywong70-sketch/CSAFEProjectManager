@@ -48,11 +48,6 @@ def project_line(p: dict[str, Any]) -> str:
     line = parts[0]
     if meta:
         line += "\n   " + " · ".join(meta)
-    note = (p.get("latest_note") or "").strip()
-    if note:
-        if len(note) > 140:
-            note = note[:139].rstrip() + "…"
-        line += f"\n   📝 <i>{esc(note)}</i>"
     return line
 
 
@@ -62,6 +57,9 @@ def project_detail(p: dict[str, Any]) -> str:
         f"{emoji} <b>#{p['id']} · {esc(p['name'])}</b>",
         f"Status: <b>{esc(p['status'])}</b>",
     ]
+    note = (p.get("latest_note") or "").strip()
+    if note:
+        lines.append(f"📝 <i>{esc(note)}</i>")
     if p.get("owner"):
         lines.append(f"Owner: {esc(p['owner'])}")
     if p.get("priority"):
