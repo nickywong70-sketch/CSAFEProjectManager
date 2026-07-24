@@ -95,19 +95,48 @@ local tunnel).
 2. Create a **fine-grained personal access token** with **Contents: Read and
    write** scoped to that repo. Copy it.
 
-### 3. Configure environment
+### 3. Create a cloud database (Turso) — for production
+A free-tier container has **no persistent disk**, so a local SQLite file would be
+wiped on every deploy. In production, point the bot at a free **Turso / libSQL**
+database instead:
+
+1. Sign up at **[turso.tech](https://turso.tech)** (free, no card).
+2. Create a group (pick a region near your host) and a database.
+3. Copy the **database URL** (`libsql://<name>-<you>.turso.io`) and create a
+   **read-write auth token**.
+
+*(CLI equivalent: `turso db create project-bot`, then `turso db show --url
+project-bot` and `turso db tokens create project-bot`.)*
+
+Skip this for pure local development — without `TURSO_DATABASE_URL` the bot uses a
+local SQLite file automatically.
+
+### 4. Configure environment
 Copy `.env.example` → `.env` and fill it in:
 
 ```bash
 TELEGRAM_BOT_TOKEN=123456:ABC...
 TELEGRAM_WEBHOOK_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
-PUBLIC_URL=https://your-app.onrender.com
-DATABASE_PATH=/data/projects.db
+
+# --- Storage ---
+# Production: use Turso (survives restarts without a disk).
+TURSO_DATABASE_URL=libsql://your-db.turso.io
+TURSO_AUTH_TOKEN=ey...
+# Local dev only (used when TURSO_DATABASE_URL is unset):
+DATABASE_PATH=./data/projects.db
+
+# --- Deployment ---
+# Optional: only needed if the host does NOT inject its own URL. On Render this
+# is auto-detected from RENDER_EXTERNAL_URL, so you can leave it blank.
+PUBLIC_URL=
+
+# --- GitHub completed-projects log (optional) ---
 GITHUB_TOKEN=github_pat_...
 GITHUB_REPO=your-org/project-log
 GITHUB_BRANCH=main
 GITHUB_LOG_PATH=completed-projects.md
-# Optional access control:
+
+# --- Optional access control ---
 ALLOWED_USER_IDS=            # who may create/update (blank = anyone who DMs)
 ALLOWED_GROUP_CHAT_IDS=      # groups allowed to see /report (blank = any)
 ```
@@ -115,35 +144,44 @@ ALLOWED_GROUP_CHAT_IDS=      # groups allowed to see /report (blank = any)
 Find Telegram user/group IDs with **@userinfobot** (forward a message from the
 group to it, or add it to the group).
 
-### 4. Deploy
+### 5. Deploy
+The bot **registers its own webhook on startup**, so there's no manual webhook
+step — just deploy with the env vars set.
 
 **Render (blueprint included):**
 1. Push this repo to GitHub.
-2. Render → **New + → Blueprint** → select the repo (`render.yaml` provisions the
-   web service **and a 1 GB persistent disk** mounted at `/data`).
-3. In the dashboard, fill the secret env vars.
-4. Deploy. Note the service URL and set it as `PUBLIC_URL`.
+2. Render → **New + → Blueprint** → select the repo. The **free** plan is fine —
+   no persistent disk is needed because storage lives in Turso.
+3. In the dashboard, set the secret env vars: `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_WEBHOOK_SECRET`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` (and the
+   GitHub / access-control ones if used). Leave `PUBLIC_URL` blank — Render's
+   `RENDER_EXTERNAL_URL` is picked up automatically.
+4. Deploy. On boot the app self-registers its webhook; watch the logs for
+   `Webhook registered at https://…/webhook`.
 
 **Any container host / VM:**
 ```bash
 docker build -t project-bot .
-docker run -d --env-file .env -p 8080:8080 -v project-bot-data:/data project-bot
+docker run -d --env-file .env -p 8080:8080 project-bot   # PUBLIC_URL must be set
 ```
 Put it behind HTTPS (a reverse proxy or the platform's TLS). Telegram webhooks
-**require** a valid HTTPS URL.
+**require** a valid HTTPS URL. Set `PUBLIC_URL` to that URL if the platform
+doesn't inject one.
 
-> ⚠️ SQLite needs a **persistent** filesystem. Pure serverless functions
-> (AWS Lambda etc.) have ephemeral disks and will lose data between invocations —
-> use a container platform with a mounted disk (as above), or swap `DATABASE_PATH`
-> for a networked SQLite like Turso/libSQL.
+> ⚠️ **Persistence.** With `TURSO_DATABASE_URL` set, all data lives in the cloud
+> database and survives restarts, redeploys, and disk-less/serverless hosts. If
+> you instead rely on the local SQLite file (`DATABASE_PATH`), the host **must**
+> provide a persistent disk — ephemeral filesystems lose data between deploys.
 
-### 5. Register the webhook
-Once the service is live at `PUBLIC_URL`:
+**Manual webhook control (optional / debugging).** Startup handles registration,
+but you can still drive it by hand:
 
 ```bash
-python -m scripts.set_webhook set      # registers PUBLIC_URL/webhook + command menu
-python -m scripts.set_webhook info     # verify Telegram accepted it
+python -m scripts.set_webhook set      # (re)register PUBLIC_URL/webhook + commands
+python -m scripts.set_webhook info     # inspect what Telegram has stored
 ```
+Set `AUTO_SET_WEBHOOK=0` to stop the app from self-registering (e.g. when using a
+local tunnel).
 
 That's it — DM the bot `/start`, then add it to your team group and try `/report`.
 
@@ -151,8 +189,11 @@ That's it — DM the bot `/start`, then add it to your team group and try `/repo
 
 ## Local development
 
+Use **Python 3.12** to match the Docker image — the `libsql` wheel is published
+for 3.10–3.13, so older interpreters (e.g. 3.9) fall back to a source build.
+
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Run the offline behaviour tests (no network, no real bot needed):

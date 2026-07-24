@@ -1,25 +1,26 @@
 # Render.com blueprint. Push this repo to GitHub, then in Render:
-#   New + -> Blueprint -> pick this repo. It provisions the service + disk.
+#   New + -> Blueprint -> pick this repo.
 # Set the secret env vars (marked sync:false) in the dashboard afterwards.
+#
+# Storage is a cloud Turso/libSQL database (set TURSO_DATABASE_URL +
+# TURSO_AUTH_TOKEN below), so no persistent disk is needed and the free plan
+# works. The app self-registers its Telegram webhook on startup using Render's
+# auto-injected RENDER_EXTERNAL_URL, so PUBLIC_URL can be left unset.
 services:
   - type: web
     name: telegram-project-bot
     runtime: docker
-    plan: starter          # has a persistent disk; "free" does not
+    plan: free
     healthCheckPath: /healthz
     autoDeploy: true
-    disk:
-      name: bot-data
-      mountPath: /data     # matches DATABASE_PATH below
-      sizeGB: 1
     envVars:
-      - key: DATABASE_PATH
-        value: /data/projects.db
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
-      - key: PUBLIC_URL
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
         sync: false
       - key: GITHUB_TOKEN
         sync: false
