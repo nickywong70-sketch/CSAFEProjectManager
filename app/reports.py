@@ -48,6 +48,11 @@ def project_line(p: dict[str, Any]) -> str:
     line = parts[0]
     if meta:
         line += "\n   " + " · ".join(meta)
+    note = (p.get("latest_note") or "").strip()
+    if note:
+        if len(note) > 140:
+            note = note[:139].rstrip() + "…"
+        line += f"\n   📝 <i>{esc(note)}</i>"
     return line
 
 

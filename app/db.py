@@ -257,16 +257,28 @@ def get_project(project_id: int) -> Optional[dict[str, Any]]:
     return dict(row) if row else None
 
 
+# Most recent *update* note for a project: the newest status_history entry that
+# came from a status change (old_status IS NOT NULL, so the 'created' placeholder
+# is excluded) and actually carried a note. NULL when the project has none yet.
+_LATEST_NOTE_SUBQUERY = """
+    (SELECT sh.note
+       FROM status_history sh
+      WHERE sh.project_id = p.id
+        AND sh.old_status IS NOT NULL
+        AND sh.note != ''
+      ORDER BY sh.changed_at DESC, sh.id DESC
+      LIMIT 1) AS latest_note
+"""
+
+
 def list_projects(include_completed: bool = False) -> list[dict[str, Any]]:
+    base = f"SELECT p.*, {_LATEST_NOTE_SUBQUERY} FROM projects p"
     with _connect() as conn:
         if include_completed:
-            rows = conn.execute(
-                "SELECT * FROM projects ORDER BY status, id"
-            ).fetchall()
+            rows = conn.execute(base + " ORDER BY p.status, p.id").fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM projects WHERE status != 'Completed' "
-                "ORDER BY status, id"
+                base + " WHERE p.status != 'Completed' ORDER BY p.status, p.id"
             ).fetchall()
     return [dict(r) for r in rows]
 
