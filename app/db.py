@@ -15,6 +15,12 @@ from typing import Any, Iterator, Optional
 
 from .config import get_config
 
+try:
+    import libsql  # Cloud SQLite (Turso / libSQL). Optional: only imported so
+    # production can persist without a disk. Local dev uses stdlib sqlite3.
+except ImportError:  # pragma: no cover - absent in pure-local installs
+    libsql = None
+
 # Canonical status values. Anything not "Completed" counts as "ongoing".
 STATUSES = ["Not Started", "In Progress", "Blocked", "On Hold", "Completed"]
 ONGOING_STATUSES = [s for s in STATUSES if s != "Completed"]
@@ -55,9 +61,86 @@ def _now() -> int:
     return int(time.time())
 
 
+# --------------------------------------------------------------------------
+# Connection layer
+#
+# Two backends, one interface. Locally we use stdlib sqlite3 (a file). In
+# production we use Turso / libSQL (cloud SQLite) so data survives restarts
+# without a persistent disk. The SQL is identical for both; the only quirk is
+# that libSQL returns plain tuples, so the adapters below re-expose rows as
+# dicts to match sqlite3.Row (row["col"] and dict(row)) used across this module.
+# --------------------------------------------------------------------------
+
+
+class _DictCursor:
+    """Wrap a libSQL cursor so fetches return dict rows keyed by column name."""
+
+    def __init__(self, cur: Any) -> None:
+        self._cur = cur
+
+    @property
+    def lastrowid(self) -> Any:
+        return self._cur.lastrowid
+
+    @property
+    def rowcount(self) -> int:
+        return self._cur.rowcount
+
+    def _columns(self) -> list[str]:
+        return [d[0] for d in (self._cur.description or [])]
+
+    def fetchone(self) -> Optional[dict[str, Any]]:
+        row = self._cur.fetchone()
+        if row is None:
+            return None
+        return dict(zip(self._columns(), row))
+
+    def fetchall(self) -> list[dict[str, Any]]:
+        cols = self._columns()
+        return [dict(zip(cols, row)) for row in self._cur.fetchall()]
+
+
+class _LibsqlConn:
+    """Minimal sqlite3-compatible facade over a libSQL connection."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: tuple = ()) -> _DictCursor:
+        return _DictCursor(self._conn.execute(sql, params))
+
+    def executescript(self, script: str) -> None:
+        self._conn.executescript(script)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
 @contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
+def _connect() -> Iterator[Any]:
     cfg = get_config()
+    if cfg.use_turso:
+        if libsql is None:
+            raise RuntimeError(
+                "TURSO_DATABASE_URL is set but the 'libsql' package is not "
+                "installed; add it to requirements.txt"
+            )
+        raw = libsql.connect(
+            database=cfg.TURSO_DATABASE_URL,
+            auth_token=cfg.TURSO_AUTH_TOKEN,
+        )
+        conn = _LibsqlConn(raw)
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+        return
+
+    # Local development / fallback: a plain SQLite file.
     path = cfg.DATABASE_PATH
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)

@@ -36,7 +36,19 @@ class Config:
     )
 
     # --- Storage ---
+    # Local SQLite file path. Used only when Turso is NOT configured
+    # (i.e. local development). In production we use Turso (see below) because
+    # a free-tier container has no persistent disk to hold this file.
     DATABASE_PATH: str = os.environ.get("DATABASE_PATH", "./data/projects.db")
+    # Turso / libSQL (cloud SQLite). When TURSO_DATABASE_URL is set the app
+    # stores everything in the remote libSQL database instead of a local file,
+    # so data survives restarts and redeploys without a persistent disk.
+    TURSO_DATABASE_URL: str = os.environ.get("TURSO_DATABASE_URL", "")
+    TURSO_AUTH_TOKEN: str = os.environ.get("TURSO_AUTH_TOKEN", "")
+
+    @property
+    def use_turso(self) -> bool:
+        return bool(self.TURSO_DATABASE_URL)
 
     # --- Access control ---
     # Telegram user IDs allowed to create/update projects in private chat.
