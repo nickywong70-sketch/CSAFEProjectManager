@@ -97,9 +97,7 @@ local tunnel).
    bot only acts on `/commands` in groups regardless.)
 
 ### 2. Create a GitHub token + log repo
-1. Create (or pick) a repo to hold the log, e.g. `your-org/project-log`.
-2. Create a **fine-grained personal access token** with **Contents: Read and
-   write** scoped to that repo. Copy it.
+Create (or pick) a repo to hold the log, e.g. `your-org/project-log`.
 
 ### 3. Create a cloud database (Turso) — for production
 A free-tier container has **no persistent disk**, so a local SQLite file would be
@@ -154,17 +152,6 @@ group to it, or add it to the group).
 The bot **registers its own webhook on startup**, so there's no manual webhook
 step — just deploy with the env vars set.
 
-**Render (blueprint included):**
-1. Push this repo to GitHub.
-2. Render → **New + → Blueprint** → select the repo. The **free** plan is fine —
-   no persistent disk is needed because storage lives in Turso.
-3. In the dashboard, set the secret env vars: `TELEGRAM_BOT_TOKEN`,
-   `TELEGRAM_WEBHOOK_SECRET`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` (and the
-   GitHub / access-control ones if used). Leave `PUBLIC_URL` blank — Render's
-   `RENDER_EXTERNAL_URL` is picked up automatically.
-4. Deploy. On boot the app self-registers its webhook; watch the logs for
-   `Webhook registered at https://…/webhook`.
-
 **Any container host / VM:**
 ```bash
 docker build -t project-bot .
@@ -189,40 +176,6 @@ python -m scripts.set_webhook info     # inspect what Telegram has stored
 Set `AUTO_SET_WEBHOOK=0` to stop the app from self-registering (e.g. when using a
 local tunnel).
 
-That's it — DM the bot `/start`, then add it to your team group and try `/report`.
+DM the bot `/start`, then add it to your team group and try `/report`.
 
 ---
-
-## Local development
-
-Use **Python 3.12** to match the Docker image — the `libsql` wheel is published
-for 3.10–3.13, so older interpreters (e.g. 3.9) fall back to a source build.
-
-```bash
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# Run the offline behaviour tests (no network, no real bot needed):
-python -m tests.smoke_test
-
-# Run the server locally:
-export $(grep -v '^#' .env | xargs)   # or set vars manually
-uvicorn app.main:app --reload --port 8080
-```
-
-To test against real Telegram from your laptop, expose the port with a tunnel
-(e.g. `cloudflared tunnel --url http://localhost:8080` or ngrok), set that HTTPS
-URL as `PUBLIC_URL`, and run `python -m scripts.set_webhook set`.
-
----
-
-## Notes & extension ideas
-
-- The completed-projects log is a markdown table at `GITHUB_LOG_PATH`. Change the
-  format in `app/github_log.py` (e.g. CSV) if you prefer.
-- Full status history is kept in the `status_history` table — a good basis for a
-  future `/history <id>` command or weekly digest.
-- To restrict who can create/update, set `ALLOWED_USER_IDS`.
-- To scope group reporting to one team group, set `ALLOWED_GROUP_CHAT_IDS`.
-- A daily/weekly auto-report to the group is a natural next step (a scheduled
-  job that calls the same report builder and posts to the group chat ID).
