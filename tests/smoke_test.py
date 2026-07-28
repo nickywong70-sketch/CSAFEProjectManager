@@ -116,6 +116,26 @@ async def run() -> None:
     expect(proj["status"] == "In Progress", "status set to In Progress")
     expect("In Progress" in last(), "confirms new status")
 
+    print("4b. /due one-shot: set, free-text, and clear")
+    await handlers.handle_update(_msg(f"/due {pid} 2026-12-31"))
+    expect(db.get_project(pid)["due_date"] == "2026-12-31", "due date set")
+    expect("due date set" in last().lower(), "confirms due date set")
+    await handlers.handle_update(_msg(f"/due {pid} end of Q3"))
+    expect(db.get_project(pid)["due_date"] == "end of Q3", "free-text due stored verbatim")
+    await handlers.handle_update(_msg(f"/due {pid} clear"))
+    expect(db.get_project(pid)["due_date"] == "", "due date cleared")
+    expect("cleared" in last().lower(), "confirms due date cleared")
+
+    print("4c. /due guided flow")
+    await handlers.handle_update(_msg("/due"))
+    expect("number" in last().lower(), "guided /due asks for a number")
+    await handlers.handle_update(_msg("1"))
+    expect("due date" in last().lower(), "guided /due asks for a date")
+    await handlers.handle_update(_msg("2027-01-15"))
+    resolved = db.get_project(db.resolve_position(1))
+    expect(resolved["due_date"] == "2027-01-15", "guided /due set the date")
+    expect(db.get_state(PRIVATE_CHAT, USER["id"]) is None, "due flow state cleared")
+
     print("5. Report in group")
     await handlers.handle_update(
         _msg("/report", chat_id=GROUP_CHAT, chat_type="group")

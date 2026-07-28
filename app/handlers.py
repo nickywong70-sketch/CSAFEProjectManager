@@ -36,7 +36,7 @@ def _annotate_positions(
 # Commands that break out of an in-progress flow when issued mid-flow.
 # (/cancel and /skip are intentionally excluded — the flow handles those.)
 _HARD_COMMANDS = {
-    "new", "update", "complete", "edit", "report", "status",
+    "new", "update", "complete", "edit", "due", "report", "status",
     "list", "projects", "project", "help", "start",
 }
 
@@ -128,7 +128,7 @@ async def _dispatch(
         return
 
     # --- Mutating commands: DM only ---
-    if command in ("new", "update", "complete", "edit"):
+    if command in ("new", "update", "complete", "edit", "due"):
         if not is_private:
             await send_message(
                 cid,
@@ -151,6 +151,8 @@ async def _dispatch(
             await _cmd_complete(ctx, args)
         elif command == "edit":
             await _cmd_edit(ctx, args)
+        elif command == "due":
+            await _start_due_flow(ctx, args)
         return
 
     await send_message(cid, "Unknown command. Send /help.")
@@ -248,6 +250,114 @@ async def _cmd_edit(ctx: dict[str, Any], args: str) -> None:
         return
     db.edit_field(pid, field, value)
     await send_message(cid, f"✏️ Updated #{pos} {field}.")
+
+
+# --------------------------------------------------------------------------
+# /due  -- set/change a due date (one-shot + guided)
+# --------------------------------------------------------------------------
+
+# Words that clear a due date rather than setting it.
+_CLEAR_WORDS = {"/clear", "clear", "-", "none", "remove"}
+
+
+def _is_clear(raw: str) -> bool:
+    return raw.strip().lower() in _CLEAR_WORDS
+
+
+async def _start_due_flow(ctx: dict[str, Any], args: str) -> None:
+    cid = ctx["chat_id"]
+    parts = args.split(maxsplit=1) if args else []
+
+    # One-shot form: /due 3 2026-09-01  (or /due 3 with no date -> ask).
+    if parts and parts[0].lstrip("#").isdigit():
+        pos = int(parts[0].lstrip("#"))
+        pid = db.resolve_position(pos)
+        if pid is None:
+            await send_message(cid, _bad_number(pos))
+            return
+        if len(parts) >= 2:
+            await _apply_due(ctx, pid, parts[1])
+            return
+        # Only a number given -> jump straight to entering the date.
+        db.set_state(cid, ctx["user_id"], "due", "date", {"project_id": pid})
+        await _ask_due(ctx, pid)
+        return
+
+    # Guided: show ongoing projects and ask which one.
+    projects = _annotate_positions(db.ongoing_ordered())
+    if not projects:
+        await send_message(cid, "No ongoing projects. Create one with /new.")
+        return
+    lines = ["📅 <b>Set a due date</b>\n\nReply with the project <b>number</b>:\n"]
+    lines += [project_line(p) for p in projects]
+    lines.append(f"\n<i>{CANCEL_HINT}</i>")
+    db.set_state(cid, ctx["user_id"], "due", "pick", {})
+    await send_message(cid, "\n".join(lines), reply_markup=remove_keyboard())
+
+
+async def _continue_due(
+    ctx: dict[str, Any], state: dict[str, Any], text: str
+) -> None:
+    cid = ctx["chat_id"]
+    step = state["step"]
+    data = state["data"]
+
+    if step == "pick":
+        pid = db.resolve_position(_parse_int(text))
+        if pid is None:
+            await send_message(
+                cid, "Please reply with a valid project number from the list."
+            )
+            return
+        data["project_id"] = pid
+        db.set_state(cid, ctx["user_id"], "due", "date", data)
+        await _ask_due(ctx, pid)
+        return
+
+    if step == "date":
+        pid = data["project_id"]
+        db.clear_state(cid, ctx["user_id"])
+        await _apply_due(ctx, pid, text)
+        return
+
+
+async def _ask_due(ctx: dict[str, Any], pid: int) -> None:
+    project = db.get_project(pid)
+    name = html.escape(project["name"]) if project else str(pid)
+    pos = db.position_of(pid)
+    label = f"#{pos} " if pos else ""
+    current = (project.get("due_date") if project else "") or ""
+    current_line = f"\nCurrently: <b>{html.escape(current)}</b>" if current else ""
+    await send_message(
+        ctx["chat_id"],
+        f"📅 New due date for <b>{label}{name}</b>?"
+        f"{current_line}\n\n"
+        "e.g. <code>2026-09-01</code> or 'end of Q3'. "
+        "Send /clear to remove it.",
+        reply_markup=remove_keyboard(),
+    )
+
+
+async def _apply_due(ctx: dict[str, Any], pid: int, raw: str) -> None:
+    cid = ctx["chat_id"]
+    clearing = _is_clear(raw)
+    value = "" if clearing else raw.strip()
+    if not db.edit_field(pid, "due_date", value):
+        await send_message(cid, "That project no longer exists.")
+        return
+    project = db.get_project(pid)
+    name = html.escape(project["name"]) if project else str(pid)
+    pos = db.position_of(pid)
+    label = f"#{pos} " if pos else ""
+    if clearing or not value:
+        body = "due date cleared"
+    else:
+        body = f"due date set to <b>{html.escape(value)}</b>"
+    await send_message(
+        cid,
+        f"📅 <b>{label}{name}</b> — {body}",
+        reply_markup=remove_keyboard(),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -518,6 +628,8 @@ async def _continue_flow(
         await _continue_new(ctx, state, text)
     elif state["flow"] == "update":
         await _continue_update(ctx, state, text)
+    elif state["flow"] == "due":
+        await _continue_due(ctx, state, text)
     else:
         db.clear_state(ctx["chat_id"], ctx["user_id"])
 
@@ -588,6 +700,8 @@ def _help_text(is_private: bool) -> str:
             "• /update — update a project's status (guided)\n"
             "   ↳ quick form: <code>/update 3 in progress fixed the API</code>\n"
             "• /complete &lt;number&gt; — mark done (logs to GitHub)\n"
+            "• /due &lt;number&gt; &lt;date&gt; — set/change a due date "
+            "(<code>/due</code> to pick; <code>/clear</code> to remove)\n"
             "• /edit &lt;number&gt; &lt;field&gt; &lt;value&gt; — fix a detail\n\n"
             "<b>View (works everywhere):</b>\n"
             "• /report — status report of ongoing projects\n"

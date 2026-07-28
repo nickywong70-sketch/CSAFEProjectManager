@@ -24,6 +24,7 @@ webhook on startup**, so deploying is self-contained.
 | `/new` | DM | Guided flow to create a project (name → description → owner → priority → due) |
 | `/update` | DM | Guided status update. Quick form: `/update 3 in progress fixed the API` |
 | `/complete <number>` | DM | Mark a project done → commits it to the GitHub log |
+| `/due <number> <date>` | DM | Set/change a due date. `/due` alone is guided; `/clear` removes it |
 | `/edit <number> <field> <value>` | DM | Fix a detail (`name`, `description`, `owner`, `priority`, `due`) |
 | `/report` | anywhere | Grouped status report of all ongoing projects |
 | `/list` | anywhere | Compact list of ongoing projects |
@@ -40,6 +41,10 @@ latest update note.
 Statuses: **Not Started · In Progress · Blocked · On Hold · Completed**.
 Status input is fuzzy — `wip`, `doing`, `done`, `blocked`, `paused`, etc. all map
 to a canonical value.
+
+Due dates are free text (stored as typed, e.g. `2026-09-01` or `end of Q3`).
+`/due` is the quick way to set or change one; `/due <number> clear` (or `/clear`
+mid-flow) removes it. `/edit <number> due <value>` still works too.
 
 ---
 
